@@ -1,0 +1,30 @@
+# Environment and Secret Variables
+.env
+*.env
+backend/.env
+
+# Python Cache & Bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyd
+.Python
+env/
+venv/
+ENV/
+
+# Local SQLite locks and temp files
+*.db-journal
+*.db-wal
+*.db-shm
+
+# IDE & OS Files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log
+
+# Scratch / Artifacts
+.system_generated/
+.user_uploaded/
