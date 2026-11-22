@@ -69,23 +69,34 @@ class InterviewSimulator {
     }
   }
 
-  // Start new mock session asynchronously
-  async startSession(config) {
+  // Start new mock session immediately
+  startSession(config) {
     this.sessionConfig = { ...this.sessionConfig, ...config };
 
-    showToast('AI is synthesizing custom questions from your role & resume...', 'info');
+    showToast('Starting mock interview session...', 'info');
 
-    // Call LLM Service (live API if configured, or smart generator)
-    this.activeQuestions = await llmService.generateInterviewQuestions(this.sessionConfig);
+    // Cancel any previous speech or timers
+    if (this.speakTimeout) {
+      clearTimeout(this.speakTimeout);
+      this.speakTimeout = null;
+    }
+    window.speechSynthesis.cancel();
+    this.setSpeakingState(false);
+
+    // Generate tailored, unrepeated questions immediately from resume & role
+    const pastQuestions = llmService.loadAskedSignatures();
+    this.activeQuestions = llmService.generateSynthesizedQuestions(this.sessionConfig, pastQuestions);
 
     if (!this.activeQuestions || this.activeQuestions.length === 0) {
-      showToast('Could not initialize questions. Using standard question bank.', 'error');
       this.activeQuestions = getQuestionsForSession(
         this.sessionConfig.role,
         this.sessionConfig.categories,
         this.sessionConfig.questionCount
       );
     }
+
+    // Record signatures to guarantee non-repetition across sessions
+    this.activeQuestions.forEach(q => llmService.recordAskedSignature(q.question));
 
     this.currentIndex = 0;
     this.answers = this.activeQuestions.map(q => ({
@@ -110,7 +121,7 @@ class InterviewSimulator {
       if (this.speakTimeout) clearTimeout(this.speakTimeout);
       this.speakTimeout = setTimeout(() => {
         this.readQuestionAloud();
-      }, 500);
+      }, 400);
     }
 
     return true;
@@ -597,6 +608,12 @@ class InterviewSimulator {
       this.speakTimeout = null;
     }
 
+    // If microphone is active, pause it so it doesn't pick up and repeat the AI's question
+    if (this.isListening && this.speechRecognition) {
+      try { this.speechRecognition.stop(); } catch (e) {}
+      this.setListeningState(false);
+    }
+
     // If user clicked while actively speaking, stop immediately
     if (this.isSpeaking) {
       window.speechSynthesis.cancel();
@@ -803,12 +820,33 @@ class InterviewSimulator {
     return false;
   }
 
+  // Clean transcript and prevent repeating words or immediate adjacent duplicates
+  cleanTranscript(text) {
+    if (!text || typeof text !== 'string') return '';
+    const words = text.trim().split(/\s+/);
+    const cleaned = [];
+    for (let i = 0; i < words.length; i++) {
+      const w = words[i];
+      const prev = cleaned[cleaned.length - 1];
+      if (!prev || w.toLowerCase() !== prev.toLowerCase()) {
+        cleaned.push(w);
+      }
+    }
+    return cleaned.join(' ');
+  }
+
   // Voice to Text Dictation (Clean streaming without word doubling)
   toggleVoiceDictation() {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
       showToast('Voice dictation is not supported in this browser. Please type your answer.', 'info');
       return;
+    }
+
+    // If AI is currently speaking aloud, silence it before opening mic so mic doesn't hear AI
+    if (this.isSpeaking) {
+      window.speechSynthesis.cancel();
+      this.setSpeakingState(false);
     }
 
     if (this.isListening) {
@@ -822,7 +860,6 @@ class InterviewSimulator {
     try {
       const textarea = document.getElementById('sim-answer-textarea');
       this.preDictationText = textarea ? textarea.value.trim() : '';
-      let finalTranscript = '';
 
       this.speechRecognition = new SpeechRecognition();
       this.speechRecognition.continuous = true;
@@ -835,29 +872,33 @@ class InterviewSimulator {
       };
 
       this.speechRecognition.onresult = (event) => {
-        let interimTranscript = '';
-        for (let i = event.resultIndex; i < event.results.length; ++i) {
-          const piece = event.results[i][0].transcript;
-          if (event.results[i].isFinal) {
-            finalTranscript += piece + ' ';
+        let sessionFinal = '';
+        let sessionInterim = '';
+
+        // Iterate through all results to build fresh transcript without cumulative duplication
+        for (let i = 0; i < event.results.length; ++i) {
+          const res = event.results[i];
+          const text = res[0] ? res[0].transcript : '';
+          if (res.isFinal) {
+            sessionFinal += text + ' ';
           } else {
-            interimTranscript += piece;
+            sessionInterim += text + ' ';
           }
         }
 
-        // Check if latest phrase is a voice command
-        const recentSpoken = (finalTranscript + ' ' + interimTranscript).trim();
+        // Check if spoken phrase is a voice command
+        const recentSpoken = (sessionFinal + ' ' + sessionInterim).trim();
         if (this.checkVoiceCommand(recentSpoken)) {
-          finalTranscript = '';
           return;
         }
 
-        // Clean assembly: previous text + finalized speech + in-progress speech (zero duplicate words)
-        const combined = [this.preDictationText, finalTranscript.trim(), interimTranscript.trim()]
-          .filter(Boolean)
-          .join(' ')
-          .replace(/\s+/g, ' ')
-          .trim();
+        const cleanSessionSpoken = this.cleanTranscript(sessionFinal.trim() + (sessionInterim ? ' ' + sessionInterim.trim() : ''));
+
+        // Assemble cleanly: existing textarea text + current spoken text
+        let combined = this.preDictationText;
+        if (cleanSessionSpoken) {
+          combined = combined ? `${combined} ${cleanSessionSpoken}` : cleanSessionSpoken;
+        }
 
         if (textarea) {
           textarea.value = combined;

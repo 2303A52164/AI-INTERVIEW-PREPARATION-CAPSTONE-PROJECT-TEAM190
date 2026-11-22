@@ -661,11 +661,14 @@ async function launchConfiguredInterview() {
   const btnLaunch = document.getElementById('setup-btn-launch-interview');
   if (btnLaunch) {
     btnLaunch.disabled = true;
-    btnLaunch.textContent = 'Generating 100% Unique Questions...';
+    btnLaunch.textContent = 'Opening Interview...';
   }
 
   try {
-    const success = await interviewSimulator.startSession({
+    // Navigate immediately to simulator so the interview opens instantly without waiting!
+    router.navigateTo('simulator');
+
+    interviewSimulator.startSession({
       role,
       roleName,
       difficulty: currentDifficulty,
@@ -674,10 +677,9 @@ async function launchConfiguredInterview() {
       jdText,
       resumeText: currentResumeText
     });
-
-    if (success) {
-      router.navigateTo('simulator');
-    }
+  } catch (err) {
+    console.error('Launch interview error:', err);
+    showToast('Failed to start interview. Please try again.', 'error');
   } finally {
     if (btnLaunch) {
       btnLaunch.disabled = false;

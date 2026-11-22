@@ -48,10 +48,13 @@ async function loginUserBackend(email, password) {
 // Fetch all previously asked questions from SQLite database across all historical interviews
 async function fetchAskedQuestionsBackend(email = '') {
   try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 500);
     const url = email
       ? `${DB_BACKEND_URL}/api/asked-questions?email=${encodeURIComponent(email)}`
       : `${DB_BACKEND_URL}/api/asked-questions`;
-    const response = await fetch(url);
+    const response = await fetch(url, { signal: controller.signal });
+    clearTimeout(timeoutId);
     if (!response.ok) throw new Error(`Status ${response.status}`);
     return await response.json();
   } catch (err) {
